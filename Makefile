@@ -2,9 +2,9 @@ CC      ?= cc
 CFLAGS  ?= -O2 -g
 CFLAGS  += -std=c11 -D_GNU_SOURCE -Wall -Wextra -Wpedantic -Wshadow -Werror
 
-SRC := src/main.c src/http.c
+SRC := src/main.c src/conn.c src/http.c
 
-epoll-http: $(SRC) src/http.h
+epoll-http: $(SRC) src/http.h src/conn.h
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
 
 tests/test_http: tests/test_http.c src/http.c src/http.h
