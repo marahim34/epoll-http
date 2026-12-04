@@ -17,7 +17,7 @@ tests) and tracing it from the kernel with eBPF.
 | Milestone | What it adds | Status |
 |---|---|---|
 | 1. Blocking server | `socket/bind/listen/accept`, read a full request, parse the request line, `200`/`400`/`404`/`405`, lingering close | done |
-| 2. Threads | Thread per connection, then a fixed thread pool with a work queue; why threads stop scaling | next |
+| 2. Threads | Thread per connection, then a fixed thread pool with a work queue; why threads stop scaling | in progress |
 | 3. Event loops | `poll()`, then `epoll` level- and edge-triggered; non-blocking sockets and a per-connection state machine | planned |
 | 4. HTTP done properly | Keep-alive, pipelining, chunked bodies, static files with zero-copy `sendfile` | planned |
 | 5. Hardening | Timeouts, slowloris defense, size limits, libFuzzer on the parser, sanitizers in CI | planned |
@@ -33,7 +33,9 @@ Requires Linux, `gcc` or `clang`, and `make`.
 
 ```sh
 make
-./epoll-http 8080
+./epoll-http 8080                     # blocking model (milestone 1)
+./epoll-http -m thread 8080           # one thread per connection
+./epoll-http -m pool -w 8 -q 64 8080  # 8 worker threads, queue of 64
 curl -i http://localhost:8080/
 ```
 
@@ -42,9 +44,11 @@ curl -i http://localhost:8080/
 ```sh
 make test       # parser unit tests + end-to-end tests against the running server
 make sanitize   # the same, built with AddressSanitizer and UBSan
+make tsan       # the same, built with ThreadSanitizer (data races)
 ```
 
-CI runs both with gcc and clang on every push.
+CI runs all of them with gcc and clang on every push. `make test` runs the
+end-to-end tests once per concurrency model.
 
 ## Notes from each milestone
 

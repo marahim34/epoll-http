@@ -23,3 +23,5 @@ jobs:
         run: make CC=${{ matrix.cc }} test
       - name: Test with AddressSanitizer and UBSan
         run: make CC=${{ matrix.cc }} sanitize
+      - name: Test with ThreadSanitizer
+        run: make CC=${{ matrix.cc }} tsan

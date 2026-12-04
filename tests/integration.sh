@@ -3,10 +3,12 @@
 set -euo pipefail
 
 BIN=${1:-./epoll-http}
+MODEL=${MODEL:-blocking}
 PORT=${PORT:-18080}
 failures=0
+echo "== model: $MODEL"
 
-"$BIN" "$PORT" >/dev/null &
+"$BIN" -m "$MODEL" "$PORT" >/dev/null &
 server=$!
 trap 'kill $server 2>/dev/null || true' EXIT
 
@@ -50,6 +52,39 @@ expect_status "server survives an early disconnect" 200 'GET / HTTP/1.1\r\n\r\n'
 body=$(curl -s "http://127.0.0.1:$PORT/")
 if [[ "$body" == "hello from epoll-http" ]]; then echo "ok   response body"; else
     echo "FAIL response body: '$body'"; failures=$((failures + 1)); fi
+
+# --- Concurrency ---------------------------------------------------------
+# A client that connects and then sends nothing. In the blocking model the
+# server is stuck in read() on it, so nobody else is served until it leaves.
+exec {idle}<>"/dev/tcp/127.0.0.1/$PORT"
+sleep 0.2
+if curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$PORT/"; then served=yes; else served=no; fi
+exec {idle}>&-
+if [[ "$MODEL" == blocking ]]; then
+    if [[ $served == no ]]; then echo "ok   an idle client blocks everyone (the blocking model's known limit)"
+    else echo "FAIL blocking model served a client while another was idle?"; failures=$((failures + 1)); fi
+else
+    if [[ $served == yes ]]; then echo "ok   an idle client does not block others"
+    else echo "FAIL an idle client blocked other clients"; failures=$((failures + 1)); fi
+fi
+
+# Thread pool with 1 worker and room for 1 queued client: the first idle
+# client occupies the worker, the second waits in the queue, so a third must
+# get an immediate 503 instead of waiting.
+if [[ "$MODEL" == pool ]]; then
+    port2=$((PORT + 1))
+    "$BIN" -m pool -w 1 -q 1 "$port2" >/dev/null &
+    small=$!
+    for _ in $(seq 50); do (exec 3<>"/dev/tcp/127.0.0.1/$port2") 2>/dev/null && break; sleep 0.1; done
+    sleep 1.2   # let the probe connection above be served and closed
+    exec {a}<>"/dev/tcp/127.0.0.1/$port2"; sleep 0.2
+    exec {b}<>"/dev/tcp/127.0.0.1/$port2"; sleep 0.2
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:$port2/" || true)
+    exec {a}>&- {b}>&-
+    kill $small 2>/dev/null || true
+    if [[ "$code" == 503 ]]; then echo "ok   full queue answers 503 at once"
+    else echo "FAIL full queue: expected 503, got '$code'"; failures=$((failures + 1)); fi
+fi
 
 if ((failures)); then echo "$failures integration test(s) failed"; exit 1; fi
 echo "all integration tests passed"
