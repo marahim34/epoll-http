@@ -13,9 +13,6 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-/* Requests whose headers do not fit in this buffer are rejected with 400. */
-#define REQUEST_BUF_SIZE 8192
-
 /* write() may send fewer bytes than asked; keep going until all are sent. */
 static int write_all(int fd, const char *buf, size_t len)
 {
@@ -32,19 +29,27 @@ static int write_all(int fd, const char *buf, size_t len)
     return 0;
 }
 
-static void send_response(int fd, int status, const char *reason, const char *body)
+size_t format_response(char *out, size_t cap, const struct response *r)
 {
-    char head[256];
-    size_t body_len = strlen(body);
-    int n = snprintf(head, sizeof head,
+    int n = snprintf(out, cap,
                      "HTTP/1.1 %d %s\r\n"
                      "Content-Type: text/plain; charset=utf-8\r\n"
                      "Content-Length: %zu\r\n"
                      "Connection: close\r\n"
-                     "\r\n",
-                     status, reason, body_len);
-    if (write_all(fd, head, (size_t)n) == 0)
-        write_all(fd, body, body_len);
+                     "\r\n"
+                     "%s",
+                     r->status, r->reason, strlen(r->body), r->body);
+    if (n < 0 || (size_t)n >= cap)
+        return 0;
+    return (size_t)n;
+}
+
+static void send_response(int fd, const struct response *r)
+{
+    char out[1024];
+    size_t n = format_response(out, sizeof out, r);
+    if (n > 0)
+        write_all(fd, out, n);
 }
 
 /*
@@ -71,25 +76,24 @@ static ssize_t read_request(int fd, char *buf, size_t cap)
     return -1; /* headers too large */
 }
 
+struct response route_request(const char *buf, size_t len, int complete)
+{
+    struct http_request req;
+    if (!complete || http_parse_request_line(buf, len, &req) != 0)
+        return (struct response){400, "Bad Request", "bad request\n"};
+    if (strcmp(req.method, "GET") != 0)
+        return (struct response){405, "Method Not Allowed", "method not allowed\n"};
+    if (strcmp(req.path, "/") != 0)
+        return (struct response){404, "Not Found", "not found\n"};
+    return (struct response){200, "OK", "hello from epoll-http\n"};
+}
+
 static void handle_client(int fd)
 {
     char buf[REQUEST_BUF_SIZE];
-    struct http_request req;
-
     ssize_t len = read_request(fd, buf, sizeof buf);
-    if (len < 0 || http_parse_request_line(buf, (size_t)len, &req) != 0) {
-        send_response(fd, 400, "Bad Request", "bad request\n");
-        return;
-    }
-    if (strcmp(req.method, "GET") != 0) {
-        send_response(fd, 405, "Method Not Allowed", "method not allowed\n");
-        return;
-    }
-    if (strcmp(req.path, "/") != 0) {
-        send_response(fd, 404, "Not Found", "not found\n");
-        return;
-    }
-    send_response(fd, 200, "OK", "hello from epoll-http\n");
+    struct response r = route_request(buf, len < 0 ? 0 : (size_t)len, len >= 0);
+    send_response(fd, &r);
 }
 
 /*
@@ -126,6 +130,7 @@ void serve_connection(int fd)
 
 void reject_busy(int fd)
 {
-    send_response(fd, 503, "Service Unavailable", "server busy, try again\n");
+    static const struct response busy = {503, "Service Unavailable", "server busy, try again\n"};
+    send_response(fd, &busy);
     close_lingering(fd);
 }
