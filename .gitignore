@@ -1,2 +1,5 @@
 /epoll-http
 *.o
+/tests/test_http
+/tests/test_queue
+/tests/test_evconn
