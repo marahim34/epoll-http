@@ -18,7 +18,7 @@ tests) and tracing it from the kernel with eBPF.
 |---|---|---|
 | 1. Blocking server | `socket/bind/listen/accept`, read a full request, parse the request line, `200`/`400`/`404`/`405`, lingering close | done |
 | 2. Threads | Thread per connection, then a fixed thread pool with a work queue; why threads stop scaling | in progress |
-| 3. Event loops | `poll()`, then `epoll` level- and edge-triggered; non-blocking sockets and a per-connection state machine | planned |
+| 3. Event loops | `poll()`, then `epoll` level- and edge-triggered; non-blocking sockets and a per-connection state machine | in progress |
 | 4. HTTP done properly | Keep-alive, pipelining, chunked bodies, static files with zero-copy `sendfile` | planned |
 | 5. Hardening | Timeouts, slowloris defense, size limits, libFuzzer on the parser, sanitizers in CI | planned |
 | 6. io_uring | A completion-based backend next to the readiness-based ones | planned |
@@ -36,13 +36,16 @@ make
 ./epoll-http 8080                     # blocking model (milestone 1)
 ./epoll-http -m thread 8080           # one thread per connection
 ./epoll-http -m pool -w 8 -q 64 8080  # 8 worker threads, queue of 64
+./epoll-http -m poll 8080             # one thread, poll() event loop
+./epoll-http -m epoll 8080            # epoll, level-triggered
+./epoll-http -m epoll-et 8080         # epoll, edge-triggered
 curl -i http://localhost:8080/
 ```
 
 ## Tests
 
 ```sh
-make test       # parser unit tests + end-to-end tests against the running server
+make test       # unit tests (parser, queue, event connection) + end-to-end tests against the running server
 make sanitize   # the same, built with AddressSanitizer and UBSan
 make tsan       # the same, built with ThreadSanitizer (data races)
 ```
@@ -66,4 +69,5 @@ end-to-end tests once per concurrency model.
   input for a short time, then `close()`.
 - **The limit of this design:** a single slow client blocks every other
   client, because `accept()`, `read()` and the lingering close all block.
-  Milestone 2 fixes this with non-blocking sockets and `epoll`.
+  Milestones 2 and 3 fix this: first with threads, then with non-blocking
+  sockets and an event loop.

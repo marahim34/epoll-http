@@ -42,7 +42,7 @@ static int open_listener(int port)
 
 static void usage(const char *prog)
 {
-    fprintf(stderr, "usage: %s [-m blocking|thread|pool] [-w workers] [-q queue] [port]\n", prog);
+    fprintf(stderr, "usage: %s [-m blocking|thread|pool|poll|epoll|epoll-et] [-w workers] [-q queue] [port]\n", prog);
 }
 
 int main(int argc, char **argv)
@@ -81,6 +81,12 @@ int main(int argc, char **argv)
         return run_thread_per_connection(listener);
     if (strcmp(model, "pool") == 0)
         return run_pool(listener, workers, queue_cap);
+    if (strcmp(model, "poll") == 0)
+        return run_poll(listener);
+    if (strcmp(model, "epoll") == 0)
+        return run_epoll(listener, 0);
+    if (strcmp(model, "epoll-et") == 0)
+        return run_epoll(listener, 1);
     usage(argv[0]);
     return 2;
 }

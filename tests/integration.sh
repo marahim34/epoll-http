@@ -14,13 +14,13 @@ trap 'kill $server 2>/dev/null || true' EXIT
 
 # Wait until the server accepts connections.
 for _ in $(seq 50); do
-    if curl -s -o /dev/null "http://127.0.0.1:$PORT/"; then break; fi
+    if curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/"; then break; fi
     sleep 0.1
 done
 
 expect_status() { # description, expected status, then the raw request
     local desc=$1 want=$2 got
-    got=$(printf '%b' "$3" | nc -q 1 127.0.0.1 "$PORT" | head -1 | cut -d' ' -f2)
+    got=$(printf '%b' "$3" | timeout 5 nc -q 1 127.0.0.1 "$PORT" | head -1 | cut -d' ' -f2 || true)
     if [[ "$got" == "$want" ]]; then
         echo "ok   $desc"
     else
@@ -49,7 +49,7 @@ expect_status "oversized headers return 400" 400 "GET / HTTP/1.1\r\nX-Big: $big\
 printf 'GET / HTTP/1.1\r\n\r\n' | nc -q 0 127.0.0.1 "$PORT" >/dev/null || true
 expect_status "server survives an early disconnect" 200 'GET / HTTP/1.1\r\n\r\n'
 
-body=$(curl -s "http://127.0.0.1:$PORT/")
+body=$(curl -s --max-time 5 "http://127.0.0.1:$PORT/" || true)
 if [[ "$body" == "hello from epoll-http" ]]; then echo "ok   response body"; else
     echo "FAIL response body: '$body'"; failures=$((failures + 1)); fi
 
@@ -85,6 +85,22 @@ if [[ "$MODEL" == pool ]]; then
     if [[ "$code" == 503 ]]; then echo "ok   full queue answers 503 at once"
     else echo "FAIL full queue: expected 503, got '$code'"; failures=$((failures + 1)); fi
 fi
+
+# Event-loop models: one thread holds hundreds of idle clients and still
+# serves a new request. (The thread model passes too, at one thread each.)
+case "$MODEL" in poll|epoll|epoll-et)
+    fds=()
+    for _ in $(seq 300); do exec {f}<>"/dev/tcp/127.0.0.1/$PORT"; fds+=("$f"); done
+    sleep 0.3
+    code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$PORT/" || true)
+    threads=$(awk '/^Threads:/ {print $2}' "/proc/$server/status")
+    for f in "${fds[@]}"; do exec {f}>&-; done
+    if [[ "$code" == 200 ]]; then echo "ok   served while 300 clients sit idle"
+    else echo "FAIL with 300 idle clients: expected 200, got '$code'"; failures=$((failures + 1)); fi
+    if [[ "$threads" == 1 ]]; then echo "ok   event loop runs on a single thread"
+    else echo "FAIL expected 1 thread, found '$threads'"; failures=$((failures + 1)); fi
+    ;;
+esac
 
 if ((failures)); then echo "$failures integration test(s) failed"; exit 1; fi
 echo "all integration tests passed"
